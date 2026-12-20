@@ -1,5 +1,5 @@
 import { useTheme } from "@emotion/react"
-import { GLCanvas, Transform } from "@ryohey/webgl-react"
+import { GLCanvas } from "@ryohey/webgl-react"
 import { FC, MouseEventHandler, useCallback, useEffect, useMemo } from "react"
 import { matrixFromTranslation } from "../../../helpers/matrix"
 import { useBeats } from "../../../hooks/useBeats"
@@ -9,12 +9,13 @@ import { usePianoRoll } from "../../../hooks/usePianoRoll"
 import { useTickScroll } from "../../../hooks/useTickScroll"
 import { Beats } from "../../GLNodes/Beats"
 import { Cursor } from "../../GLNodes/Cursor"
+import { StableTransform } from "../../GLNodes/StableTransform"
 import { useNoteMouseGesture } from "../MouseHandler/useNoteMouseGesture"
 import { PianoSelectionContextMenu } from "../PianoSelectionContextMenu"
 import { GhostNotes } from "./GhostNotes"
 import { Lines } from "./Lines"
-import { Notes } from "./Notes"
 import { NoteSelection } from "./NoteSelection"
+import { Notes } from "./Notes"
 
 export interface PianoRollCanvasProps {
   width: number
@@ -94,20 +95,20 @@ export const PianoRollCanvas: FC<PianoRollCanvasProps> = ({
         onMouseMove={mouseHandler.onMouseMove}
         onMouseUp={mouseHandler.onMouseUp}
       >
-        <Transform matrix={scrollYMatrix}>
+        <StableTransform matrix={scrollYMatrix}>
           <Lines zIndex={0} />
-        </Transform>
-        <Transform matrix={scrollXMatrix}>
+        </StableTransform>
+        <StableTransform matrix={scrollXMatrix}>
           <Beats height={height} beats={beats} zIndex={1} />
           <Cursor x={cursorX} height={height} zIndex={5} />
-        </Transform>
-        <Transform matrix={scrollXYMatrix}>
+        </StableTransform>
+        <StableTransform matrix={scrollXYMatrix}>
           {ghostTrackIds.map((trackId) => (
             <GhostNotes key={trackId} trackId={trackId} zIndex={2} />
           ))}
           <Notes zIndex={3} />
           <NoteSelection zIndex={4} />
-        </Transform>
+        </StableTransform>
       </GLCanvas>
       <PianoSelectionContextMenu {...menuProps} />
     </>
