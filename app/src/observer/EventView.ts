@@ -1,16 +1,35 @@
 import { Range } from "@signal-app/core"
-import { computed, makeObservable, observable, observe } from "mobx"
+import {
+  comparer,
+  computed,
+  makeObservable,
+  observable,
+  runInAction,
+} from "mobx"
 import { Unsubscribe } from "../types"
+import { MobxExternalStore } from "./MobxExternalStore"
 
 interface TrackEvent {
   tick: number
 }
 
+/**
+ * The events of a source that fall inside a tick range, as an external store
+ * for `useSyncExternalStore`.
+ *
+ * Snapshot identity: `getEvents()` returns the same array until the windowed
+ * events change structurally, before and after subscribing alike (see
+ * MobxExternalStore). Edits outside the range, or that restore equal events,
+ * neither replace the array nor notify, so consumers may memoize on it.
+ */
 export class EventView<T extends TrackEvent> {
   private startTick: number = 0
   private endTick: number = 0
-  private listeners: Set<() => void> = new Set()
-  private unregisterReaction: Unsubscribe | null = null
+  // Loaders clone events on every evaluation, so compare structurally
+  private readonly store = new MobxExternalStore<readonly T[]>(
+    () => this.windowedEvents,
+    comparer.structural,
+  )
 
   constructor(private readonly loadEvents: () => readonly T[]) {
     makeObservable<EventView<T>, "startTick" | "endTick">(this, {
@@ -20,23 +39,13 @@ export class EventView<T extends TrackEvent> {
     })
   }
 
+  /** Drops all listeners and stops observing the source until the next read. */
   dispose() {
-    this.unregisterReaction?.()
-    this.unregisterReaction = null
-    this.listeners.clear()
+    this.store.dispose()
   }
 
   [Symbol.dispose]() {
     this.dispose()
-  }
-
-  private registerReaction = () => {
-    this.unregisterReaction?.()
-    this.unregisterReaction = observe(
-      this,
-      "windowedEvents",
-      this.notifyListeners,
-    )
   }
 
   get windowedEvents(): readonly T[] {
@@ -57,29 +66,18 @@ export class EventView<T extends TrackEvent> {
     if (this.startTick === startTick && this.endTick === endTick) {
       return
     }
-    this.startTick = startTick
-    this.endTick = endTick
+    // One batch, so subscribers see a single change with both ends applied
+    runInAction(() => {
+      this.startTick = startTick
+      this.endTick = endTick
+    })
   }
 
   getEvents = (): readonly T[] => {
-    return this.windowedEvents
+    return this.store.getSnapshot()
   }
 
   subscribe = (callback: () => void): Unsubscribe => {
-    this.listeners.add(callback)
-    if (this.listeners.size === 1) {
-      this.registerReaction()
-    }
-    return () => {
-      this.listeners.delete(callback)
-      if (this.listeners.size === 0) {
-        this.unregisterReaction?.()
-        this.unregisterReaction = null
-      }
-    }
-  }
-
-  private notifyListeners = () => {
-    this.listeners.forEach((listener) => listener())
+    return this.store.subscribe(callback)
   }
 }
