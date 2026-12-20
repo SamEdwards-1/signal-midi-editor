@@ -58,14 +58,14 @@ export class Track {
     return newObj
   }
 
+  /**
+   * Update several events in one pass. Same result as calling `updateEvent`
+   * for each event (with an id) in order.
+   */
   updateEvents<T extends TrackEvent>(events: Partial<T>[]) {
     transaction(() => {
-      events.forEach((event) => {
-        if (event.id === undefined) {
-          return
-        }
-        this.updateEvent(event.id, event)
-      })
+      const changed = TrackEvents.updateEvents(events)(this._events)
+      this.extendEndOfTrackWith(changed)
     })
   }
 
@@ -74,9 +74,7 @@ export class Track {
   }
 
   removeEvents(ids: number[]) {
-    ids.forEach((id) => {
-      this._events.remove(id)
-    })
+    this._events.removeMany(ids)
   }
 
   addEvent<T extends TrackEvent>(e: Omit<T, "id"> & { subtype?: string }): T {
@@ -85,15 +83,37 @@ export class Track {
     return newEvent
   }
 
+  /**
+   * Add several events with a single sorted merge. Same result as calling
+   * `addEvent` for each event in order (channel events are skipped on the
+   * conductor track).
+   */
   addEvents<T extends TrackEvent>(events: Omit<T, "id">[]): T[] {
-    const result = transaction(() => {
+    return transaction(() => {
       const dontMoveChannelEvent = this.isConductorTrack
-
-      return events
-        .filter((e) => (dontMoveChannelEvent ? e.type !== "channel" : true))
-        .map((e) => this.addEvent(e))
+      const addable: Omit<T, "id">[] = []
+      let failure: { error: unknown } | undefined
+      for (const e of events) {
+        if (dontMoveChannelEvent && e.type === "channel") {
+          continue
+        }
+        try {
+          addable.push(TrackEvents.toAddableEvent<T>(e))
+        } catch (error) {
+          // like sequential addEvent calls, keep the events before the invalid one
+          failure = { error }
+          break
+        }
+      }
+      const added = this._events.createMany(
+        addable as unknown as Omit<TrackEvent, "id">[],
+      ) as T[]
+      this.extendEndOfTrackWith(added)
+      if (failure !== undefined) {
+        throw failure.error
+      }
+      return added
     })
-    return result
   }
 
   transaction<T>(func: (track: Track) => T) {
@@ -118,6 +138,18 @@ export class Track {
         this.endOfTrack,
         newEvent.tick + newEvent.duration,
       )
+    }
+  }
+
+  private extendEndOfTrackWith(newEvents: readonly TrackEvent[]) {
+    let endOfTrack = this.endOfTrack
+    for (const e of newEvents) {
+      if (isNoteEvent(e)) {
+        endOfTrack = Math.max(endOfTrack, e.tick + e.duration)
+      }
+    }
+    if (endOfTrack !== this.endOfTrack) {
+      this.endOfTrack = endOfTrack
     }
   }
 
