@@ -30,8 +30,6 @@ export const useDragSelectionGesture = () => {
         startPoint: Point,
         transform: ControlCoordTransform,
       ) => {
-        pushHistory()
-
         let selectedEventIds = _selectedEventIds
 
         if (!selectedEventIds.includes(hitEventId)) {
@@ -49,9 +47,16 @@ export const useDragSelectionGesture = () => {
         }
 
         const startValue = transform.getValue(startPoint.y)
+        let isMoved = false
 
         observeDrag2(e, {
           onMouseMove: (_e, delta) => {
+            // One undo entry per drag; a click that only selects records none.
+            if (!isMoved) {
+              isMoved = true
+              pushHistory()
+            }
+
             const deltaTick = transform.getTick(delta.x)
             const offsetTick =
               draggedEvent.tick +
@@ -75,6 +80,9 @@ export const useDragSelectionGesture = () => {
           },
 
           onMouseUp: () => {
+            if (!isMoved) {
+              return
+            }
             // Find events with the same tick and remove it
             commands.track.removeRedundantEventsForEventIds(
               selectedTrackId,

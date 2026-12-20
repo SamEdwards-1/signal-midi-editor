@@ -27,7 +27,6 @@ export const useDragSelectionGesture = (): MouseGesture<[number]> => {
   return {
     onMouseDown: useCallback(
       (e: MouseEvent, hitEventId: number) => {
-        pushHistory()
         const startPoint = getLocal(e)
         let selectedEventIds = _selectedEventIds
 
@@ -52,9 +51,16 @@ export const useDragSelectionGesture = (): MouseGesture<[number]> => {
         const startClientPos = getClientPos(e)
         let lastDeltaTick = 0
         let lastDeltaValue = 0
+        let isMoved = false
 
         observeDrag({
           onMouseMove: (e) => {
+            // One undo entry per drag; a click that only selects records none.
+            if (!isMoved) {
+              isMoved = true
+              pushHistory()
+            }
+
             const posPx = getClientPos(e)
             const deltaPx = Point.sub(posPx, startClientPos)
             const local = Point.add(startPoint, deltaPx)
@@ -79,6 +85,9 @@ export const useDragSelectionGesture = (): MouseGesture<[number]> => {
             lastDeltaValue = deltaValue
           },
           onMouseUp: () => {
+            if (!isMoved) {
+              return
+            }
             // Find events with the same tick and remove it
             commands.conductorTrack.removeRedundantEventsForEventIds(
               selectedEventIds,

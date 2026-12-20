@@ -1,9 +1,10 @@
 import { panMidiEvent } from "@signal-app/core"
-import { useCallback, useState } from "react"
+import { useCallback } from "react"
 import { useHistory } from "./useHistory"
 import { useMobxSelector } from "./useMobxSelector"
 import { usePianoRoll } from "./usePianoRoll"
 import { usePlayer } from "./usePlayer"
+import { useSliderHistory } from "./useSliderHistory"
 import { useTrack } from "./useTrack"
 
 const PAN_CENTER = 64
@@ -13,7 +14,8 @@ export function usePanSlider() {
   const { position, sendEvent } = usePlayer()
   const { pushHistory } = useHistory()
   const { setPan, channel } = useTrack(trackId)
-  const [isDragging, setIsDragging] = useState(false)
+  const { recordChange, onPointerDown, onPointerUp } =
+    useSliderHistory(pushHistory)
 
   const currentPan = useMobxSelector(
     () => selectedTrack?.getPan(position),
@@ -22,10 +24,7 @@ export function usePanSlider() {
 
   const setTrackPan = useCallback(
     (pan: number) => {
-      if (!isDragging) {
-        // record history for the keyboard event (no dragging)
-        pushHistory()
-      }
+      recordChange()
 
       setPan(pan, position)
 
@@ -33,19 +32,14 @@ export function usePanSlider() {
         sendEvent(panMidiEvent(0, channel, pan))
       }
     },
-    [pushHistory, setPan, position, sendEvent, channel, isDragging],
+    [recordChange, setPan, position, sendEvent, channel],
   )
 
   return {
     value: currentPan ?? PAN_CENTER,
     setValue: setTrackPan,
     defaultValue: PAN_CENTER,
-    onPointerDown: useCallback(() => {
-      pushHistory()
-      setIsDragging(true)
-    }, [pushHistory]),
-    onPointerUp: useCallback(() => {
-      setIsDragging(false)
-    }, []),
+    onPointerDown,
+    onPointerUp,
   }
 }

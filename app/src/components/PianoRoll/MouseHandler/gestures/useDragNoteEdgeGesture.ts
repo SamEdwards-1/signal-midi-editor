@@ -6,8 +6,17 @@ import { usePreviewNote } from "../../../../hooks/usePreviewNote"
 import { useTrack } from "../../../../hooks/useTrack"
 import { useMoveDraggableGesture } from "./useMoveDraggableGesture"
 
+export interface DragNoteOptions {
+  /**
+   * The caller already recorded an undo entry for this gesture, so the drag
+   * must not add another one (see MoveDraggableCallback.isHistoryRecorded).
+   */
+  isHistoryRecorded?: boolean
+}
+
 const useDragNoteEdgeGesture =
-  (edge: "left" | "right" | "center") => (): MouseGesture<[number]> => {
+  (edge: "left" | "right" | "center") =>
+  (): MouseGesture<[number, DragNoteOptions?]> => {
     const { selectedTrackId, selectedNoteIds, setLastNoteDuration } =
       usePianoRoll()
     const { channel, getEventById } = useTrack(selectedTrackId)
@@ -16,7 +25,7 @@ const useDragNoteEdgeGesture =
     const { previewNoteOn, previewNoteOff } = usePreviewNote()
 
     return {
-      onMouseDown(e, noteId) {
+      onMouseDown(e, noteId, { isHistoryRecorded = false } = {}) {
         if (channel === undefined) {
           return
         }
@@ -47,6 +56,7 @@ const useDragNoteEdgeGesture =
               noteId,
             })),
           {
+            isHistoryRecorded,
             onChange(_e, { oldPosition, newPosition }) {
               const newNote = getEventById(noteId)
               if (newNote == undefined || !isNoteEvent(newNote)) {

@@ -1,6 +1,7 @@
 import { TrackId } from "@signal-app/core"
 import { range } from "lodash"
 import { FC, useEffect, useState } from "react"
+import { useHistory } from "../../hooks/useHistory"
 import { useTrack } from "../../hooks/useTrack"
 import { Localized } from "../../localize/useLocalization"
 import {
@@ -53,6 +54,7 @@ export const TrackDialog: FC<TrackDialogProps> = ({
   onClose,
 }) => {
   const { name, channel, setName, setChannel } = useTrack(trackId)
+  const { pushHistory } = useHistory()
   const [_name, _setName] = useState(name)
   const [_channel, _setChannel] = useState(channel)
 
@@ -93,6 +95,9 @@ export const TrackDialog: FC<TrackDialogProps> = ({
         </Button>
         <PrimaryButton
           onClick={() => {
+            if ((_name ?? "") !== (name ?? "") || _channel !== channel) {
+              pushHistory()
+            }
             setName(_name ?? "")
             setChannel(_channel)
             onClose()
