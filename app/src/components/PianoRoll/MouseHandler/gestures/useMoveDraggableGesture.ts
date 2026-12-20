@@ -22,6 +22,12 @@ export interface MoveDraggableCallback {
   ) => void
   onMouseUp?: (e: MouseEvent) => void
   onClick?: (e: MouseEvent) => void
+  /**
+   * Set when the caller already recorded an undo entry for this gesture
+   * (e.g. a note was just created and is now being dragged), so the drag
+   * does not add a second, intermediate entry.
+   */
+  isHistoryRecorded?: boolean
 }
 
 const constraintToDraggableArea = (
@@ -129,9 +135,12 @@ export const useMoveDraggableGesture = (): MouseGesture<
             },
           )
 
+          // Record one undo entry per drag, right before the first change.
           if (!isChanged) {
             isChanged = true
-            pushHistory()
+            if (!callback.isHistoryRecorded) {
+              pushHistory()
+            }
           }
 
           transaction(() => {

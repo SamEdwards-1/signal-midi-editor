@@ -1,10 +1,11 @@
-import { isEqual, omit } from "lodash"
+import { omit } from "lodash"
 import { ControllerEvent, SetTempoEvent, TrackNameEvent } from "midifile-ts"
 import { transaction } from "mobx"
 import { TickOrderedArray } from "../../data/OrdererdArray/TickOrderedArray"
 import { bpmToUSecPerBeat } from "../../helpers/bpm"
 import { setTempoMidiEvent, trackNameMidiEvent } from "../../midi/MidiEvent"
 import { isControllerEventWithType, isNoteEvent } from "./identify"
+import { isNoopUpdate } from "./isNoopUpdate"
 import {
   getLast,
   getTempoEvent,
@@ -27,10 +28,10 @@ export namespace TrackEvents {
         console.warn(`unknown id: ${id}`)
         return null
       }
-      const newObj = { ...anObj, ...obj }
-      if (isEqual(newObj, anObj)) {
+      if (isNoopUpdate(anObj, obj)) {
         return null
       }
+      const newObj = { ...anObj, ...obj }
       events.update(id, newObj)
 
       if (process.env.NODE_ENV !== "production") {
@@ -40,18 +41,67 @@ export namespace TrackEvents {
       return newObj as T
     }
 
+  /**
+   * Batched version of `updateEvent`. The result is the same as calling
+   * `updateEvent` for each object in order (unknown ids are reported and
+   * skipped, no-op edits are skipped, repeated ids are applied in order), but
+   * the array is updated in a single pass.
+   *
+   * Returns every new event object in application order (including the
+   * intermediate states of repeated ids).
+   */
+  export const updateEvents =
+    <T extends TrackEvent>(objs: readonly Partial<T>[]) =>
+    (events: TickOrderedArray<TrackEvent>): T[] => {
+      const pending = new Map<number, TrackEvent>()
+      const changed: T[] = []
+      const validate = process.env.NODE_ENV !== "production"
+      for (const obj of objs) {
+        const id = obj.id
+        if (id === undefined) {
+          continue
+        }
+        const anObj = pending.get(id) ?? events.get(id)
+        if (anObj === undefined) {
+          console.warn(`unknown id: ${id}`)
+          continue
+        }
+        if (isNoopUpdate(anObj, obj)) {
+          continue
+        }
+        const newObj = { ...anObj, ...obj } as TrackEvent
+        if (validate) {
+          validateMidiEvent(newObj)
+        }
+        pending.set(id, newObj)
+        changed.push(newObj as T)
+      }
+      if (pending.size > 0) {
+        events.updateMany(Array.from(pending.values()))
+      }
+      return changed
+    }
+
+  /**
+   * Validate an event before it is added and strip the properties that are
+   * not stored in tracks.
+   */
+  export const toAddableEvent = <T extends TrackEvent>(
+    e: Omit<T, "id"> & { subtype?: string },
+  ): Omit<T, "id"> => {
+    if (!("tick" in e) || isNaN(e.tick)) {
+      throw new Error("invalid event is added")
+    }
+    if ("subtype" in e && e.subtype === "endOfTrack") {
+      throw new Error("endOfTrack event is added")
+    }
+    return omit(e, ["deltaTime", "channel"]) as Omit<T, "id">
+  }
+
   export const addEvent =
     <T extends TrackEvent>(e: Omit<T, "id"> & { subtype?: string }) =>
     (events: TickOrderedArray<TrackEvent>): T => {
-      if (!("tick" in e) || isNaN(e.tick)) {
-        throw new Error("invalid event is added")
-      }
-      if ("subtype" in e && e.subtype === "endOfTrack") {
-        throw new Error("endOfTrack event is added")
-      }
-      return events.create({
-        ...omit(e, ["deltaTime", "channel"]),
-      } as T) as T
+      return events.create(toAddableEvent(e) as T) as T
     }
 
   export const getRedundantEvents =

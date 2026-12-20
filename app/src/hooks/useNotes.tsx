@@ -1,43 +1,35 @@
-import { isNoteEvent, NoteEvent } from "@signal-app/core"
-import { useCallback, useMemo } from "react"
-import { Rect } from "../entities/geometry/Rect"
+import { isNoteEvent } from "@signal-app/core"
+import { useMemo, useState } from "react"
+import {
+  PianoNoteItem,
+  PianoNoteItemCache,
+} from "../helpers/PianoNoteItemCache"
 import { useEventView } from "./useEventView"
 import { usePianoRoll } from "./usePianoRoll"
+import { useTrack } from "./useTrack"
 
-export type PianoNoteItem = Rect & {
-  id: number
-  velocity: number
-  noteNumber: number
-  isSelected: boolean
-}
+export type { PianoNoteItem }
 
 export function useNotes(): PianoNoteItem[] {
-  const { transform, selectedTrack, selectedNoteIds } = usePianoRoll()
-  const noteEvents = useEventView().filter(isNoteEvent)
+  const { transform, selectedTrackId, selectedNoteIds } = usePianoRoll()
+  // Subscribes to drum mode so toggling it immediately updates the geometry
+  const { isRhythmTrack } = useTrack(selectedTrackId)
+  const events = useEventView()
 
-  const getRect = useCallback(
-    (e: NoteEvent) =>
-      selectedTrack?.isRhythmTrack
-        ? transform.getDrumRect(e)
-        : transform.getRect(e),
-    [transform, selectedTrack?.isRhythmTrack],
+  // Only re-filter when the windowed snapshot changes
+  const noteEvents = useMemo(() => events.filter(isNoteEvent), [events])
+
+  // Rebuilt only when the selection changes, for O(1) membership checks
+  const selectedNoteIdSet = useMemo(
+    () => new Set(selectedNoteIds),
+    [selectedNoteIds],
   )
 
-  const notes = useMemo(
-    () =>
-      noteEvents.map((e) => {
-        const bounds = getRect(e)
-        const isSelected = selectedNoteIds.includes(e.id)
-        return {
-          ...bounds,
-          id: e.id,
-          velocity: e.velocity,
-          noteNumber: e.noteNumber,
-          isSelected,
-        }
-      }),
-    [noteEvents, getRect, selectedNoteIds],
-  )
+  // Reuses unchanged items (and the whole array) across derivations
+  const [cache] = useState(() => new PianoNoteItemCache())
 
-  return notes
+  return useMemo(
+    () => cache.derive(noteEvents, transform, isRhythmTrack, selectedNoteIdSet),
+    [cache, noteEvents, transform, isRhythmTrack, selectedNoteIdSet],
+  )
 }

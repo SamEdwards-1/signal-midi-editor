@@ -1,56 +1,94 @@
 import { Range } from "@signal-app/core"
-import { computed, makeObservable, observable, observe } from "mobx"
+import {
+  action,
+  computed,
+  IEqualsComparer,
+  makeObservable,
+  observable,
+} from "mobx"
 import { Unsubscribe } from "../types"
+import { MobxExternalStore } from "./MobxExternalStore"
 
-interface TrackEvent {
-  tick: number
+/**
+ * Returns the items visible in a tick range. Implementations should select
+ * the visible items before copying or transforming anything (see
+ * `queryTrackEvents` / `queryTrackNotes` in TrackEventIndex), so a viewport
+ * change costs O(visible) rather than O(track).
+ *
+ * By default results are compared item by item with `===` (see `sameItems`),
+ * so a query should return the stored objects rather than copies, and an
+ * edited item must be a new object, as Track/OrderedArray guarantee. Queries
+ * that allocate their items pass a matching `equals` to EventView.
+ */
+export type EventQuery<T> = (range: Range) => readonly T[]
+
+const EMPTY: readonly never[] = Object.freeze([])
+
+/** Whether both arrays hold the same items (`===`) in the same order. */
+export const sameItems = <T>(a: readonly T[], b: readonly T[]): boolean => {
+  if (a === b) {
+    return true
+  }
+  if (a.length !== b.length) {
+    return false
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      return false
+    }
+  }
+  return true
 }
 
-export class EventView<T extends TrackEvent> {
+/**
+ * The items of a query that fall inside a tick range, as an external store
+ * for `useSyncExternalStore`.
+ *
+ * Snapshot identity: `getEvents()` returns the same array until the windowed
+ * items change according to `equals`, before and after subscribing alike
+ * (see MobxExternalStore). Edits outside the range neither replace the array
+ * nor notify, so consumers may memoize on it. Until a non-empty range is set
+ * the snapshot is a shared frozen empty array and the query does not run.
+ */
+export class EventView<T> {
   private startTick: number = 0
   private endTick: number = 0
-  private listeners: Set<() => void> = new Set()
-  private unregisterReaction: Unsubscribe | null = null
+  private readonly store: MobxExternalStore<readonly T[]>
 
-  constructor(private readonly loadEvents: () => readonly T[]) {
+  /**
+   * @param queryEvents returns the items overlapping a range
+   * @param equals decides whether a new query result replaces the snapshot
+   */
+  constructor(
+    private readonly queryEvents: EventQuery<T>,
+    equals: IEqualsComparer<readonly T[]> = sameItems,
+  ) {
     makeObservable<EventView<T>, "startTick" | "endTick">(this, {
       startTick: observable,
       endTick: observable,
       windowedEvents: computed({ keepAlive: false }),
+      // one batch, so subscribers see a single change with both ends applied
+      setRange: action,
     })
+    this.store = new MobxExternalStore(() => this.windowedEvents, equals)
   }
 
+  /** Drops all listeners and stops observing the source until the next read. */
   dispose() {
-    this.unregisterReaction?.()
-    this.unregisterReaction = null
-    this.listeners.clear()
+    this.store.dispose()
   }
 
   [Symbol.dispose]() {
     this.dispose()
   }
 
-  private registerReaction = () => {
-    this.unregisterReaction?.()
-    this.unregisterReaction = observe(
-      this,
-      "windowedEvents",
-      this.notifyListeners,
-    )
-  }
-
   get windowedEvents(): readonly T[] {
-    const range = Range.create(this.startTick, this.endTick)
-
-    return this.loadEvents().filter((e) => {
-      if ("duration" in e && typeof e.duration === "number") {
-        return Range.intersects(
-          range,
-          Range.fromLength(e.tick, e.tick + e.duration),
-        )
-      }
-      return Range.contains(range, e.tick)
-    })
+    // An empty viewport (e.g. before the first setRange) shows nothing; skip
+    // the query so mounting a view does not index tracks it never displays.
+    if (!(this.startTick < this.endTick)) {
+      return EMPTY
+    }
+    return this.queryEvents(Range.create(this.startTick, this.endTick))
   }
 
   setRange = (startTick: number, endTick: number) => {
@@ -62,24 +100,10 @@ export class EventView<T extends TrackEvent> {
   }
 
   getEvents = (): readonly T[] => {
-    return this.windowedEvents
+    return this.store.getSnapshot()
   }
 
   subscribe = (callback: () => void): Unsubscribe => {
-    this.listeners.add(callback)
-    if (this.listeners.size === 1) {
-      this.registerReaction()
-    }
-    return () => {
-      this.listeners.delete(callback)
-      if (this.listeners.size === 0) {
-        this.unregisterReaction?.()
-        this.unregisterReaction = null
-      }
-    }
-  }
-
-  private notifyListeners = () => {
-    this.listeners.forEach((listener) => listener())
+    return this.store.subscribe(callback)
   }
 }

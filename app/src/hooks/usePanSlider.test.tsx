@@ -7,9 +7,10 @@ import { usePanSlider } from "./usePanSlider"
 import { StoreContext } from "./useStores"
 
 // Mock dependencies that don't need real implementation
+const { pushHistoryMock } = vi.hoisted(() => ({ pushHistoryMock: vi.fn() }))
 vi.mock("./useHistory", () => ({
   useHistory: () => ({
-    pushHistory: vi.fn(),
+    pushHistory: pushHistoryMock,
   }),
 }))
 
@@ -114,5 +115,23 @@ describe("usePanSlider", () => {
 
     expect(typeof result.current.onPointerDown).toBe("function")
     expect(typeof result.current.onPointerUp).toBe("function")
+  })
+
+  it("records one undo entry for a pointer drag", () => {
+    const { result } = renderHook(() => usePanSlider(), {
+      wrapper: StoreProvider,
+    })
+
+    // The slider dispatches the first value change in the same pointer event
+    act(() => {
+      result.current.onPointerDown()
+      result.current.setValue(70)
+    })
+    act(() => {
+      result.current.setValue(80)
+      result.current.onPointerUp()
+    })
+
+    expect(pushHistoryMock).toHaveBeenCalledTimes(1)
   })
 })

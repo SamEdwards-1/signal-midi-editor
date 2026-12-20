@@ -277,7 +277,20 @@ export function usePianoRoll() {
     setNewNoteVelocity: useSetAtom(newNoteVelocityAtom, { store }),
     setActivePane: useSetAtom(activePaneAtom, { store }),
     serializeState: useSetAtom(serializeAtom, { store }),
-    restoreState: useSetAtom(restoreAtom, { store }),
+    get restoreState() {
+      const setSelectedTrackId = useSetAtom(selectedTrackIdAtom, { store })
+      const restore = useSetAtom(restoreAtom, { store })
+      return useCallback(
+        (state: Parameters<typeof restore>[0]) => {
+          // Switch the track in its own write first: resetSelectionEffectAtom
+          // clears the selection after a track change, and would otherwise
+          // wipe the selection restored below.
+          setSelectedTrackId(state.selectedTrackId)
+          restore(state)
+        },
+        [setSelectedTrackId, restore],
+      )
+    },
   }
 }
 

@@ -59,7 +59,11 @@ export const useCreateNoteGesture = (): MouseGesture => {
           return
         }
 
-        dragNoteCenterAction.onMouseDown(e, note.id)
+        // Creating and then dragging the new note is one gesture: the entry
+        // recorded above already covers the drag.
+        dragNoteCenterAction.onMouseDown(e, note.id, {
+          isHistoryRecorded: true,
+        })
       },
       [
         transform,

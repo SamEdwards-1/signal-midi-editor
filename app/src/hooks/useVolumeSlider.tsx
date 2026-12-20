@@ -1,9 +1,10 @@
 import { volumeMidiEvent } from "@signal-app/core"
-import { useCallback, useState } from "react"
+import { useCallback } from "react"
 import { useHistory } from "./useHistory"
 import { useMobxSelector } from "./useMobxSelector"
 import { usePianoRoll } from "./usePianoRoll"
 import { usePlayer } from "./usePlayer"
+import { useSliderHistory } from "./useSliderHistory"
 import { useTrack } from "./useTrack"
 
 const DEFAULT_VOLUME = 100
@@ -13,7 +14,8 @@ export function useVolumeSlider() {
   const { position, sendEvent } = usePlayer()
   const { pushHistory } = useHistory()
   const { setVolume, channel } = useTrack(trackId)
-  const [isDragging, setIsDragging] = useState(false)
+  const { recordChange, onPointerDown, onPointerUp } =
+    useSliderHistory(pushHistory)
 
   const currentVolume = useMobxSelector(
     () => selectedTrack?.getVolume(position),
@@ -21,31 +23,22 @@ export function useVolumeSlider() {
   )
 
   const setTrackVolume = useCallback(
-    (pan: number) => {
-      if (!isDragging) {
-        // record history for the keyboard event (no dragging)
-        pushHistory()
-      }
+    (volume: number) => {
+      recordChange()
 
-      setVolume(pan, position)
+      setVolume(volume, position)
 
       if (channel !== undefined) {
-        sendEvent(volumeMidiEvent(0, channel, pan))
+        sendEvent(volumeMidiEvent(0, channel, volume))
       }
     },
-    [pushHistory, setVolume, position, sendEvent, channel, isDragging],
+    [recordChange, setVolume, position, sendEvent, channel],
   )
 
   return {
     value: currentVolume ?? DEFAULT_VOLUME,
     setValue: setTrackVolume,
-    onPointerDown: useCallback(() => {
-      // record history only when dragging starts
-      pushHistory()
-      setIsDragging(true)
-    }, [pushHistory]),
-    onPointerUp: useCallback(() => {
-      setIsDragging(false)
-    }, []),
+    onPointerDown,
+    onPointerUp,
   }
 }

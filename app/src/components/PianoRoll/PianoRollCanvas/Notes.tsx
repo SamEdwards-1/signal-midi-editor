@@ -1,5 +1,5 @@
 import { GLFallback, HitArea } from "@ryohey/webgl-react"
-import React, { FC, useCallback, useMemo } from "react"
+import React, { FC, useCallback, useLayoutEffect, useMemo, useRef } from "react"
 import { useNoteColor } from "../../../hooks/useNoteColor"
 import { PianoNoteItem, useNotes } from "../../../hooks/useNotes"
 import { usePianoRoll } from "../../../hooks/usePianoRoll"
@@ -21,7 +21,9 @@ export interface NotesProps {
   zIndex: number
 }
 
-export const Notes: FC<NotesProps> = (props) => {
+// Memoized: every input comes from subscribed hooks, so re-renders of the
+// canvas (e.g. on every cursor move during playback) can skip this subtree.
+export const Notes: FC<NotesProps> = React.memo((props) => {
   const { mouseMode } = usePianoRoll()
   const notes = useNotes()
 
@@ -33,15 +35,15 @@ export const Notes: FC<NotesProps> = (props) => {
       )}
     </>
   )
-}
+})
 
 interface NotesContentProps extends NotesProps {
   notes: PianoNoteItem[]
 }
 
-export const NotesContent: FC<NotesContentProps> = (props) => {
+export const NotesContent: FC<NotesContentProps> = React.memo((props) => {
   return <GLFallback component={_Notes} fallback={LegacyNotes} {...props} />
-}
+})
 
 const _Notes: FC<NotesContentProps> = ({ zIndex, notes }) => {
   const { selectedTrackId } = usePianoRoll()
@@ -79,7 +81,7 @@ const _Notes: FC<NotesContentProps> = ({ zIndex, notes }) => {
   )
 }
 
-const NoteHitAreas: FC<NotesContentProps> = ({ zIndex, notes }) => {
+const NoteHitAreas: FC<NotesContentProps> = React.memo(({ zIndex, notes }) => {
   const { selectedNoteIds, selectedTrackId } = usePianoRoll()
   const { removeEvent } = useTrack(selectedTrackId)
   const dragNoteCenterGesture = useDragNoteCenterGesture()
@@ -88,39 +90,20 @@ const NoteHitAreas: FC<NotesContentProps> = ({ zIndex, notes }) => {
   const removeNoteFromSelectionGesture = useRemoveNoteFromSelectionGesture()
   const addNoteToSelectionGesture = useAddNoteToSelectionGesture()
 
-  const onMouseDown = useCallback(
-    (e: MouseEvent, item: PianoNoteItem, position: MousePositionType) => {
-      e.stopPropagation()
-      const isSelected = selectedNoteIds.includes(item.id)
-
-      switch (e.button) {
-        case 0: {
-          if (e.shiftKey) {
-            if (isSelected) {
-              removeNoteFromSelectionGesture.onMouseDown(e, item.id)
-            } else {
-              addNoteToSelectionGesture.onMouseDown(e, item.id)
-            }
-          } else {
-            switch (position) {
-              case "center":
-                return dragNoteCenterGesture.onMouseDown(e, item.id)
-              case "left":
-                return dragNoteLeftGesture.onMouseDown(e, item.id)
-              case "right":
-                return dragNoteRightGesture.onMouseDown(e, item.id)
-            }
-          }
-          break
-        }
-        case 2:
-          removeEvent(item.id)
-          break
-        default:
-          return null
-      }
-    },
-    [
+  // The handlers read the latest committed values through a ref so that their
+  // identity is stable: a selection change or a new gesture object must not
+  // re-render (and re-register) the hit areas of every visible note.
+  const latest = useRef({
+    selectedNoteIds,
+    removeEvent,
+    dragNoteCenterGesture,
+    dragNoteLeftGesture,
+    dragNoteRightGesture,
+    removeNoteFromSelectionGesture,
+    addNoteToSelectionGesture,
+  })
+  useLayoutEffect(() => {
+    latest.current = {
       selectedNoteIds,
       removeEvent,
       dragNoteCenterGesture,
@@ -128,26 +111,71 @@ const NoteHitAreas: FC<NotesContentProps> = ({ zIndex, notes }) => {
       dragNoteRightGesture,
       removeNoteFromSelectionGesture,
       addNoteToSelectionGesture,
-    ],
-  )
+    }
+  })
 
-  const onMouseMove = useCallback(
-    (e: MouseEvent, item: PianoNoteItem) => {
-      // Right click to remove note while dragging
-      if (e.buttons === 2) {
-        e.stopPropagation()
-        removeEvent(item.id)
+  const onMouseDown = useCallback(
+    (e: MouseEvent, noteId: number, position: MousePositionType) => {
+      e.stopPropagation()
+      const {
+        selectedNoteIds,
+        removeEvent,
+        dragNoteCenterGesture,
+        dragNoteLeftGesture,
+        dragNoteRightGesture,
+        removeNoteFromSelectionGesture,
+        addNoteToSelectionGesture,
+      } = latest.current
+      const isSelected = selectedNoteIds.includes(noteId)
+
+      switch (e.button) {
+        case 0: {
+          if (e.shiftKey) {
+            if (isSelected) {
+              removeNoteFromSelectionGesture.onMouseDown(e, noteId)
+            } else {
+              addNoteToSelectionGesture.onMouseDown(e, noteId)
+            }
+          } else {
+            switch (position) {
+              case "center":
+                return dragNoteCenterGesture.onMouseDown(e, noteId)
+              case "left":
+                return dragNoteLeftGesture.onMouseDown(e, noteId)
+              case "right":
+                return dragNoteRightGesture.onMouseDown(e, noteId)
+            }
+          }
+          break
+        }
+        case 2:
+          removeEvent(noteId)
+          break
+        default:
+          return null
       }
     },
-    [removeEvent],
+    [],
   )
+
+  const onMouseMove = useCallback((e: MouseEvent, noteId: number) => {
+    // Right click to remove note while dragging
+    if (e.buttons === 2) {
+      e.stopPropagation()
+      latest.current.removeEvent(noteId)
+    }
+  }, [])
 
   return (
     <>
-      {notes.flatMap((note) => (
+      {notes.map((note) => (
         <NoteHitArea
           key={note.id}
-          note={note}
+          id={note.id}
+          x={note.x}
+          y={note.y}
+          width={note.width}
+          height={note.height}
           zIndex={zIndex}
           onMouseDown={onMouseDown}
           onMouseMove={onMouseMove}
@@ -155,75 +183,85 @@ const NoteHitAreas: FC<NotesContentProps> = ({ zIndex, notes }) => {
       ))}
     </>
   )
+})
+
+interface NoteHitAreaProps {
+  id: number
+  x: number
+  y: number
+  width: number
+  height: number
+  zIndex: number
+  onMouseDown: (
+    e: MouseEvent,
+    noteId: number,
+    position: MousePositionType,
+  ) => void
+  onMouseMove: (e: MouseEvent, noteId: number) => void
 }
 
+// Only depends on the note's ID and geometry, so selection or velocity
+// changes don't re-render it.
 const NoteHitArea = React.memo(
   ({
-    note,
+    id,
+    x,
+    y,
+    width,
+    height,
     zIndex,
     onMouseDown,
     onMouseMove,
-  }: {
-    note: PianoNoteItem
-    zIndex: number
-    onMouseDown: (
-      e: MouseEvent,
-      item: PianoNoteItem,
-      position: MousePositionType,
-    ) => void
-    onMouseMove?: (e: MouseEvent, item: PianoNoteItem) => void
-  }) => {
-    const edgeSize = Math.min(note.width / 3, 8)
+  }: NoteHitAreaProps) => {
+    const edgeSize = Math.min(width / 3, 8)
     const leftEdgeBounds = useMemo(
       () => ({
-        x: note.x,
-        y: note.y,
+        x,
+        y,
         width: edgeSize,
-        height: note.height,
+        height,
       }),
-      [note.x, note.y, note.height, edgeSize],
+      [x, y, height, edgeSize],
     )
     const rightEdgeBounds = useMemo(
       () => ({
-        x: note.x + note.width - edgeSize,
-        y: note.y,
+        x: x + width - edgeSize,
+        y,
         width: edgeSize,
-        height: note.height,
+        height,
       }),
-      [note.x, note.y, note.width, note.height, edgeSize],
+      [x, y, width, height, edgeSize],
     )
     const centerBounds = useMemo(
       () => ({
-        x: note.x + edgeSize,
-        y: note.y,
-        width: note.width - edgeSize * 2,
-        height: note.height,
+        x: x + edgeSize,
+        y,
+        width: width - edgeSize * 2,
+        height,
       }),
-      [note.x, note.y, note.width, note.height, edgeSize],
+      [x, y, width, height, edgeSize],
     )
     const onMouseDownLeft = useCallback(
-      (e: MouseEvent) => onMouseDown(e, note, "left"),
-      [onMouseDown, note],
+      (e: MouseEvent) => onMouseDown(e, id, "left"),
+      [onMouseDown, id],
     )
     const onMouseDownCenter = useCallback(
-      (e: MouseEvent) => onMouseDown(e, note, "center"),
-      [onMouseDown, note],
+      (e: MouseEvent) => onMouseDown(e, id, "center"),
+      [onMouseDown, id],
     )
     const onMouseDownRight = useCallback(
-      (e: MouseEvent) => onMouseDown(e, note, "right"),
-      [onMouseDown, note],
+      (e: MouseEvent) => onMouseDown(e, id, "right"),
+      [onMouseDown, id],
     )
     const onMouseMoveAll = useCallback(
-      (e: MouseEvent) => {
-        onMouseMove?.(e, note)
-      },
-      [onMouseMove, note],
+      (e: MouseEvent) => onMouseMove(e, id),
+      [onMouseMove, id],
     )
     return (
       <>
         {/* left edge */}
         <HitArea
-          key={note.id + "-left"}
+          key={id + "-left"}
           bounds={leftEdgeBounds}
           cursor="w-resize"
           zIndex={zIndex}
@@ -232,7 +270,7 @@ const NoteHitArea = React.memo(
         />
         {/* center */}
         <HitArea
-          key={note.id + "-center"}
+          key={id + "-center"}
           bounds={centerBounds}
           cursor="move"
           zIndex={zIndex}
@@ -241,7 +279,7 @@ const NoteHitArea = React.memo(
         />
         {/* right edge */}
         <HitArea
-          key={note.id + "-right"}
+          key={id + "-right"}
           bounds={rightEdgeBounds}
           cursor="e-resize"
           zIndex={zIndex}

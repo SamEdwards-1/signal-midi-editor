@@ -1,26 +1,17 @@
-import { useEffect, useMemo, useRef } from "react"
+import { useEffect, useMemo } from "react"
 
-// A hook that creates a disposable resource and disposes it when the component unmounts
+// Creates a disposable resource and disposes it after it has been replaced
+// (when `factory` changes) or when the component unmounts. Disposal happens in
+// an effect cleanup, never during render, so an abandoned render cannot
+// dispose the instance that is still committed. Under Strict Mode the
+// simulated unmount disposes the instance once and the remount keeps using it,
+// so resources must stay usable after dispose() (EventView does).
 export function useDisposable<T extends { dispose: () => void }>(
   factory: () => T,
 ) {
-  const eventViewRef = useRef<T | null>(null)
+  const instance = useMemo(factory, [factory])
 
-  const eventView = useMemo(() => {
-    eventViewRef.current?.dispose()
-    const instance = factory()
-    eventViewRef.current = instance
-    return instance
-  }, [factory])
+  useEffect(() => () => instance.dispose(), [instance])
 
-  useEffect(() => {
-    return () => {
-      if (eventViewRef.current) {
-        eventViewRef.current.dispose()
-        eventViewRef.current = null
-      }
-    }
-  }, [])
-
-  return eventView
+  return instance
 }

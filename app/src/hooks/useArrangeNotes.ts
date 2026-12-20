@@ -1,23 +1,28 @@
 import { useMemo } from "react"
+import { Rect } from "../entities/geometry/Rect"
 import { useAllNotesEventView } from "./useAllNotesEventView"
 import { useArrangeView } from "./useArrangeView"
 
 const NOTE_RECT_HEIGHT = 1
 
-export function useArrangeNotes() {
+export function useArrangeNotes(): Rect[] {
   const { transform, trackTransform } = useArrangeView()
-  const events = useAllNotesEventView()
+  // only rows and notes inside the viewport; rectangles are built for those alone
+  const slices = useAllNotesEventView()
 
-  return useMemo(
-    () =>
-      events.map((e) => {
-        const rect = transform.getRect(e.event)
-        return {
+  return useMemo(() => {
+    const rects: Rect[] = []
+    for (const { trackIndex, notes } of slices) {
+      const trackY = trackTransform.getY(trackIndex)
+      for (const note of notes) {
+        const rect = transform.getRect(note)
+        rects.push({
           ...rect,
           height: NOTE_RECT_HEIGHT,
-          y: trackTransform.getY(e.trackIndex) + rect.y,
-        }
-      }),
-    [events, transform, trackTransform],
-  )
+          y: trackY + rect.y,
+        })
+      }
+    }
+    return rects
+  }, [slices, transform, trackTransform])
 }

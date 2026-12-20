@@ -49,7 +49,10 @@ export default defineConfig(({ mode }) => {
           community: path.resolve(__dirname, "community.html"),
         },
       },
-      minify: false,
+      // Production JS/CSS use Vite's default minifier; the dev server is
+      // unaffected. Source maps stay public (the app is open source) so
+      // minified stack traces remain debuggable. The service worker does
+      // not precache .map files.
       sourcemap: true,
     },
     publicDir: "public",

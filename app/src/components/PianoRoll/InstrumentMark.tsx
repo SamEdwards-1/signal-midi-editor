@@ -55,9 +55,10 @@ export const InstrumentMark: FC<{
   const handleContextMenu = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault()
+      pushHistory()
       removeEvent(event.id)
     },
-    [event.id, removeEvent],
+    [event.id, removeEvent, pushHistory],
   )
 
   const handleMouseDown = useCallback(

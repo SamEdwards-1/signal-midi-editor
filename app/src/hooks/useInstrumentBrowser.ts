@@ -32,6 +32,9 @@ export function useInstrumentBrowser(
       if (newRhythmTrack === isRhythmTrack) {
         return
       }
+      // Runs first because it records the undo entry: the channel change
+      // below must be part of the same undo step, not of the previous one.
+      setTrackInstrumentAction(0)
       if (newRhythmTrack) {
         setChannel(9)
       } else {
@@ -48,7 +51,6 @@ export function useInstrumentBrowser(
           setChannel(availableChannel)
         }
       }
-      setTrackInstrumentAction(0)
     },
     [
       isRhythmTrack,

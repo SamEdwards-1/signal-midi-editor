@@ -2,6 +2,17 @@ import { Song } from "@signal-app/core"
 import { atom, useAtomValue, useSetAtom } from "jotai"
 import { useAtomCallback } from "jotai/utils"
 import { useCallback } from "react"
+import { estimateRetainedBytes } from "../history/estimateRetainedBytes"
+import {
+  emptyHistoryStack,
+  HistoryBudget,
+  HistoryOptions,
+  HistoryStack,
+  pushHistoryEntry,
+  redoHistoryEntry,
+  undoHistoryEntry,
+} from "../history/HistoryStack"
+import { HISTORY_BUDGET } from "../history/historyBudget"
 import { useArrangeView } from "./useArrangeView"
 import { useControlPane } from "./useControlPane"
 import { usePianoRoll } from "./usePianoRoll"
@@ -10,6 +21,15 @@ import { useStores } from "./useStores"
 
 type SerializedRootStore = ReturnType<ReturnType<typeof useSerializeState>>
 
+export interface HistoryStats {
+  undoCount: number
+  redoCount: number
+  /** Estimated bytes retained by undo + redo entries. */
+  bytes: number
+  /** Entries dropped by the retention budget since the last clear. */
+  evicted: number
+}
+
 export function useHistory() {
   return {
     get hasUndo() {
@@ -17,6 +37,9 @@ export function useHistory() {
     },
     get hasRedo() {
       return useAtomValue(hasRedoAtom)
+    },
+    get stats() {
+      return useAtomValue(historyStatsAtom)
     },
     get pushHistory() {
       return usePushHistory()
@@ -49,7 +72,7 @@ function useSerializeState() {
 }
 
 function useRestoreState() {
-  const { setSong } = useSong()
+  const { getSong, setSong } = useSong()
   const { restoreState: restorePianoRoll } = usePianoRoll()
   const { restoreState: restoreControlPane } = useControlPane()
   const { restoreState: restoreArrangeView } = useArrangeView()
@@ -57,13 +80,31 @@ function useRestoreState() {
   return useCallback(
     (serializedState: SerializedRootStore) => {
       const song = Song.deserialize(serializedState.song)
+      keepDocumentBinding(song, getSong())
       setSong(song)
       restorePianoRoll(serializedState.pianoRollStore)
       restoreControlPane(serializedState.controlStore)
       restoreArrangeView(serializedState.arrangeViewStore)
     },
-    [setSong, restorePianoRoll, restoreControlPane, restoreArrangeView],
+    [
+      getSong,
+      setSong,
+      restorePianoRoll,
+      restoreControlPane,
+      restoreArrangeView,
+    ],
   )
+}
+
+/**
+ * Undo/redo swap in a new Song built from a snapshot. The snapshot only holds
+ * edit content, so carry over where the document lives (file handle, cloud
+ * ids); otherwise "Save" would lose its target after an undo.
+ */
+function keepDocumentBinding(song: Song, previous: Song) {
+  song.fileHandle = previous.fileHandle
+  song.cloudSongId = previous.cloudSongId
+  song.cloudSongDataId = previous.cloudSongDataId
 }
 
 function usePushHistory() {
@@ -72,8 +113,7 @@ function usePushHistory() {
   return useAtomCallback(
     useCallback(
       (_get, set) => {
-        const state = serializeState()
-        set(pushHistoryAtom, state)
+        set(pushHistoryAtom, serializeState())
       },
       [serializeState],
     ),
@@ -86,7 +126,10 @@ function useUndo() {
 
   return useAtomCallback(
     useCallback(
-      (_get, set) => {
+      (get, set) => {
+        if (get(historyAtom).undo.length === 0) {
+          return
+        }
         const state = set(undoAtom, serializeState())
         if (state) {
           restoreState(state)
@@ -103,7 +146,10 @@ function useRedo() {
 
   return useAtomCallback(
     useCallback(
-      (_get, set) => {
+      (get, set) => {
+        if (get(historyAtom).redo.length === 0) {
+          return
+        }
         const state = set(redoAtom, serializeState())
         if (state) {
           restoreState(state)
@@ -115,37 +161,55 @@ function useRedo() {
 }
 
 // atoms
-const undoHistoryAtom = atom<readonly SerializedRootStore[]>([])
-const redoHistoryAtom = atom<readonly SerializedRootStore[]>([])
+
+/**
+ * Retention budget for undo + redo. Defaults to {@link HISTORY_BUDGET};
+ * exported so it can be tuned (e.g. in tests) without code changes.
+ */
+export const historyBudgetAtom = atom<HistoryBudget>(HISTORY_BUDGET)
+
+const historyAtom = atom<HistoryStack<SerializedRootStore>>(
+  emptyHistoryStack<SerializedRootStore>(),
+)
+
+const historyOptionsAtom = atom<HistoryOptions<SerializedRootStore>>((get) => ({
+  budget: get(historyBudgetAtom),
+  sizer: estimateRetainedBytes,
+}))
 
 // derived atoms
-const hasUndoAtom = atom((get) => get(undoHistoryAtom).length > 0)
-const hasRedoAtom = atom((get) => get(redoHistoryAtom).length > 0)
+const hasUndoAtom = atom((get) => get(historyAtom).undo.length > 0)
+const hasRedoAtom = atom((get) => get(historyAtom).redo.length > 0)
+const historyStatsAtom = atom<HistoryStats>((get) => {
+  const { undo, redo, bytes, evicted } = get(historyAtom)
+  return { undoCount: undo.length, redoCount: redo.length, bytes, evicted }
+})
 
 // actions
-const pushHistoryAtom = atom(null, (_get, set, state: SerializedRootStore) => {
-  set(undoHistoryAtom, (prev) => [...prev, state])
-  set(redoHistoryAtom, [])
+const pushHistoryAtom = atom(null, (get, set, state: SerializedRootStore) => {
+  set(
+    historyAtom,
+    pushHistoryEntry(get(historyAtom), state, get(historyOptionsAtom)),
+  )
 })
 const undoAtom = atom(null, (get, set, currentState: SerializedRootStore) => {
-  const undoHistory = [...get(undoHistoryAtom)]
-  const state = undoHistory.pop()
-  if (state) {
-    set(undoHistoryAtom, undoHistory)
-    set(redoHistoryAtom, (prev) => [...prev, currentState])
-  }
+  const { stack, state } = undoHistoryEntry(
+    get(historyAtom),
+    currentState,
+    get(historyOptionsAtom),
+  )
+  set(historyAtom, stack)
   return state
 })
 const redoAtom = atom(null, (get, set, currentState: SerializedRootStore) => {
-  const redoHistory = [...get(redoHistoryAtom)]
-  const state = redoHistory.pop()
-  if (state) {
-    set(redoHistoryAtom, redoHistory)
-    set(undoHistoryAtom, (prev) => [...prev, currentState])
-  }
+  const { stack, state } = redoHistoryEntry(
+    get(historyAtom),
+    currentState,
+    get(historyOptionsAtom),
+  )
+  set(historyAtom, stack)
   return state
 })
-const clearHistoryAtom = atom(null, (get, set) => {
-  set(undoHistoryAtom, [])
-  set(redoHistoryAtom, [])
+const clearHistoryAtom = atom(null, (_get, set) => {
+  set(historyAtom, emptyHistoryStack<SerializedRootStore>())
 })
