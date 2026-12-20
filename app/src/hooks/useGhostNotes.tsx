@@ -1,8 +1,8 @@
-import { isNoteEvent, NoteEvent, TrackId } from "@signal-app/core"
+import { NoteEvent, TrackId } from "@signal-app/core"
 import { useCallback, useMemo } from "react"
 import {
   useEventView,
-  useEventViewForTrack,
+  useNoteEventViewForTrack,
   useSyncEventViewWithScroll,
 } from "./useEventView"
 import { usePianoRoll } from "./usePianoRoll"
@@ -11,15 +11,10 @@ import { useTrack } from "./useTrack"
 export function useGhostNotes(trackId: TrackId) {
   const { transform } = usePianoRoll()
   const { isRhythmTrack } = useTrack(trackId)
-  const eventView = useEventViewForTrack(trackId)
-  const windowedEvents = useEventView(eventView)
+  const eventView = useNoteEventViewForTrack(trackId)
+  const noteEvents = useEventView(eventView)
 
   useSyncEventViewWithScroll(eventView)
-
-  const noteEvents = useMemo(
-    () => windowedEvents.filter(isNoteEvent),
-    [windowedEvents],
-  )
 
   const getRect = useCallback(
     (e: NoteEvent) =>

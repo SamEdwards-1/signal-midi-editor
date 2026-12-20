@@ -1,22 +1,30 @@
 import { Range } from "@signal-app/core"
-import { computed, makeObservable, observable, observe } from "mobx"
+import { action, computed, makeObservable, observable, observe } from "mobx"
 import { Unsubscribe } from "../types"
 
-interface TrackEvent {
-  tick: number
-}
+/**
+ * Returns the items visible in a tick range. Implementations should select
+ * the visible items before copying or transforming anything (see
+ * `queryTrackEvents` / `queryTrackNotes` in TrackEventIndex), so a viewport
+ * change costs O(visible) rather than O(track).
+ */
+export type EventQuery<T> = (range: Range) => readonly T[]
 
-export class EventView<T extends TrackEvent> {
+const EMPTY: readonly never[] = Object.freeze([])
+
+export class EventView<T> {
   private startTick: number = 0
   private endTick: number = 0
   private listeners: Set<() => void> = new Set()
   private unregisterReaction: Unsubscribe | null = null
 
-  constructor(private readonly loadEvents: () => readonly T[]) {
+  constructor(private readonly queryEvents: EventQuery<T>) {
     makeObservable<EventView<T>, "startTick" | "endTick">(this, {
       startTick: observable,
       endTick: observable,
       windowedEvents: computed({ keepAlive: false }),
+      // one re-query per range change instead of one per bound
+      setRange: action,
     })
   }
 
@@ -40,17 +48,12 @@ export class EventView<T extends TrackEvent> {
   }
 
   get windowedEvents(): readonly T[] {
-    const range = Range.create(this.startTick, this.endTick)
-
-    return this.loadEvents().filter((e) => {
-      if ("duration" in e && typeof e.duration === "number") {
-        return Range.intersects(
-          range,
-          Range.fromLength(e.tick, e.tick + e.duration),
-        )
-      }
-      return Range.contains(range, e.tick)
-    })
+    // An empty viewport (e.g. before the first setRange) shows nothing; skip
+    // the query so mounting a view does not index tracks it never displays.
+    if (!(this.startTick < this.endTick)) {
+      return EMPTY
+    }
+    return this.queryEvents(Range.create(this.startTick, this.endTick))
   }
 
   setRange = (startTick: number, endTick: number) => {
