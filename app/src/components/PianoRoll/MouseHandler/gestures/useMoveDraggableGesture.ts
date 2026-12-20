@@ -44,11 +44,7 @@ export const useMoveDraggableGesture = (): MouseGesture<
   [PianoRollDraggable, PianoRollDraggable[]?, MoveDraggableCallback?]
 > => {
   const { transform, getLocal } = usePianoRoll()
-  const {
-    isQuantizeEnabled,
-    quantize: quantizeUnit,
-    quantizeRound,
-  } = useQuantizer()
+  const { isQuantizeEnabled, quantizeUnit, quantizeRound } = useQuantizer()
   const { getDraggablePosition, getDraggableArea, updateDraggable } =
     usePianoRollDraggable()
 
