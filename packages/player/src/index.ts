@@ -1,3 +1,4 @@
+export * from "./EventScheduler.js"
 export * from "./Player.js"
 export * from "./PlayerEvent.js"
 export * from "./renderAudio.js"
