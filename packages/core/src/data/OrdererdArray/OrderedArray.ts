@@ -10,6 +10,7 @@ export class OrderedArray<
   K extends number | string = number,
 > {
   private readonly lookupMap: Map<number, T>
+  private _mutationCount = 0
 
   constructor(
     readonly array: T[],
@@ -27,6 +28,15 @@ export class OrderedArray<
 
   getArray(): readonly T[] {
     return this.array
+  }
+
+  /**
+   * Number of mutations (add/remove/update) applied to this instance.
+   * Lets owners detect whether an operation changed anything without
+   * comparing contents. Runtime-only: not observable and not serialized.
+   */
+  get mutationCount(): number {
+    return this._mutationCount
   }
 
   /**
@@ -85,6 +95,7 @@ export class OrderedArray<
     const insertionIndex = this.findInsertionIndex(element)
     this.array.splice(insertionIndex, 0, element)
     this.lookupMap.set(element.id, element)
+    this._mutationCount++
     return this.array
   }
 
@@ -103,6 +114,7 @@ export class OrderedArray<
     if (index !== undefined) {
       this.array.splice(index, 1)
       this.lookupMap.delete(id)
+      this._mutationCount++
     }
     return this.array
   }
@@ -122,6 +134,7 @@ export class OrderedArray<
       const newIndex = this.findInsertionIndex(updatedItem)
       this.array.splice(newIndex, 0, updatedItem)
       this.lookupMap.set(updatedItem.id, updatedItem)
+      this._mutationCount++
     }
     return this.array
   }
